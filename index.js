@@ -4717,7 +4717,16 @@ function checkSessionValidity() {
 
 // ====== SESSION ID PARSER ======
 function decodeSessionPayload(base64Part) {
-    const decodedBuffer = Buffer.from(base64Part, 'base64');
+    // Session generators commonly emit standard or URL-safe Base64. Remove
+    // accidental whitespace and restore padding before decoding.
+    const normalized = String(base64Part)
+        .trim()
+        .replace(/\s+/g, '')
+        .replace(/-/g, '+')
+        .replace(/_/g, '/');
+    const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+    const decodedBuffer = Buffer.from(padded, 'base64');
+    if (!decodedBuffer.length) throw new Error('Empty session payload');
     // Session generators may gzip the JSON before Base64 encoding it.
     if (decodedBuffer.length >= 2 && decodedBuffer[0] === 0x1f && decodedBuffer[1] === 0x8b) {
         return gunzipSync(decodedBuffer).toString('utf8');
@@ -4727,9 +4736,30 @@ function decodeSessionPayload(base64Part) {
 
 function parseSessionData(sessionString) {
     try {
+        if (typeof sessionString !== 'string') {
+            throw new Error('SESSION_ID must be a string');
+        }
+
         let cleanedSession = sessionString.trim();
         
         cleanedSession = cleanedSession.replace(/^["']|["']$/g, '');
+
+        // Some session generators use their own label before a tilde (for
+        // example KIPTENDEN~<payload>). Keep the two documented formats
+        // explicit below, then accept any conservative label made of letters,
+        // digits, spaces, underscores or hyphens. This prevents a label from
+        // being sent to JSON.parse while avoiding arbitrary delimiter parsing.
+        const genericTilde = cleanedSession.match(/^([A-Za-z0-9][A-Za-z0-9 _-]{0,63})~(.+)$/s);
+        if (genericTilde && !cleanedSession.startsWith('COMRADES CYBER~')) {
+            const [, label, payload] = genericTilde;
+            UltraCleanLogger.info(`🔍 Detected labeled session format: ${label}`);
+            const trimmedPayload = payload.trim().replace(/^~+/, '');
+            if (!trimmedPayload) throw new Error(`No data found after ${label}~`);
+            try {
+                return JSON.parse(trimmedPayload);
+            } catch {}
+            return JSON.parse(decodeSessionPayload(trimmedPayload));
+        }
         
         if (cleanedSession.startsWith('COMRADES CYBER~')) {
             UltraCleanLogger.info('🔍 Detected COMRADES CYBER~ prefix');
