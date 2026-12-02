@@ -10,7 +10,7 @@ services:
       - key: NODE_ENV
         value: production
       - key: BOT_MODE
-        value: private
+        value: public
       - key: BOT_PREFIX
         value: .
       - key: BOT_NAME
@@ -21,3 +21,7 @@ services:
         sync: false
       - key: SESSION_ID
         sync: false
+      - key: AUTO_VIEW_STATUS
+        value: "true"
+      - key: AUTO_REACT_STATUS
+        value: "false"
