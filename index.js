@@ -1043,7 +1043,7 @@ async function reloadConfigCaches() {
             }
         } catch {}
         _cache_bot_settings = await _loadConfigCache('bot_settings', {});
-        _cache_bot_mode = await _loadConfigCache('bot_mode', { mode: process.env.BOT_MODE || 'private' });
+        _cache_bot_mode = await _loadConfigCache('bot_mode', { mode: process.env.BOT_MODE || 'public' });
         // File-wins-if-newer for bot_mode (same race condition as prefix_config).
         try {
             const _fileBm = JSON.parse(fs.readFileSync('./bot_mode.json', 'utf8'));
@@ -1061,7 +1061,7 @@ async function reloadConfigCaches() {
         _cache_member_detection = await _loadConfigCache('member_detection', {});
 
         // Defensive: treat empty/stale DB rows as if they don't exist — prefer .env over hardcoded fallback.
-        if (_cache_bot_mode && !_cache_bot_mode.mode) _cache_bot_mode = { mode: process.env.BOT_MODE || 'private' };
+        if (_cache_bot_mode && !_cache_bot_mode.mode) _cache_bot_mode = { mode: process.env.BOT_MODE || 'public' };
         if (_cache_prefix_config && typeof _cache_prefix_config.prefix === 'undefined' && !_cache_prefix_config.isPrefixless) {
             _cache_prefix_config = { prefix: DEFAULT_PREFIX };
         }
@@ -1204,7 +1204,7 @@ async function reloadConfigCaches() {
 globalThis.preExitSave = async function preExitSave() {
     try {
         const _savePrefix = isPrefixless ? '' : (prefixCache || DEFAULT_PREFIX);
-        const _saveMode   = BOT_MODE || 'private';
+        const _saveMode   = BOT_MODE || 'public';
 
         // 0. Force a full mysettings.json snapshot NOW — this is the primary
         //    restore source on next boot. Must run before any process.exit()
@@ -1246,7 +1246,7 @@ globalThis.preExitSave = async function preExitSave() {
                 const { default: _https } = await import('https');
                 const _vars = JSON.stringify({
                     BOT_PREFIX: isPrefixless ? '' : (prefixCache || DEFAULT_PREFIX),
-                    BOT_MODE:   BOT_MODE   || 'private',
+                    BOT_MODE:   BOT_MODE   || 'public',
                     BOT_NAME:   (global.BOT_NAME || BOT_NAME || 'Comrades Cyber')
                 });
                 await new Promise((resolve) => {
@@ -2143,6 +2143,7 @@ let SOCKET_INSTANCE = null;
 let isConnected = false;
 let store = null;
 let heartbeatInterval = null;
+let lidSyncInterval = null;
 let lastActivityTime = Date.now();
 let connectionAttempts = 0;
 let connectionStableTimer = null;
@@ -2150,7 +2151,7 @@ let MAX_RETRY_ATTEMPTS = 10;
 // BOT_MODE is written to .env on every mode change (updateBotModeCache).
 // Reading it here means it survives Pterodactyl egg reinstalls that wipe all tracked files.
 const _validModes = new Set(['public','groups','dms','silent','buttons','channel','default','private','group','solo','sudo','super']);
-let BOT_MODE = (_validModes.has(process.env.BOT_MODE) ? process.env.BOT_MODE : null) || 'private';
+let BOT_MODE = (_validModes.has(process.env.BOT_MODE) ? process.env.BOT_MODE : null) || 'public';
 let WHITELIST = new Set();
 let AUTO_LINK_ENABLED = true;
 let AUTO_CONNECT_COMMAND_ENABLED = true;
@@ -4422,9 +4423,9 @@ if (jidManager.isSudo(msg)) {
 }
         
         if (_cache_bot_mode) {
-            BOT_MODE = _cache_bot_mode.mode || 'private';
+            BOT_MODE = _cache_bot_mode.mode || 'public';
         } else {
-            BOT_MODE = 'private';
+            BOT_MODE = 'public';
         }
         
         const chatJid = msg.key.remoteJid;
@@ -5596,7 +5597,7 @@ async function runDataMigrations() {
             }
         } catch {}
         _cache_bot_settings = await _loadConfigCache('bot_settings', {});
-        _cache_bot_mode = await _loadConfigCache('bot_mode', { mode: process.env.BOT_MODE || 'private' });
+        _cache_bot_mode = await _loadConfigCache('bot_mode', { mode: process.env.BOT_MODE || 'public' });
         try {
             const _fileBm2 = JSON.parse(fs.readFileSync('./bot_mode.json', 'utf8'));
             const _dbBmMs2   = new Date(_cache_bot_mode?.setAt || 0).getTime();
@@ -5613,8 +5614,8 @@ async function runDataMigrations() {
         _cache_member_detection = await _loadConfigCache('member_detection', {});
 
         // If bot_mode came back as an empty object (stale DB row), prefer .env over hardcoded default.
-        if (_cache_bot_mode && !_cache_bot_mode.mode) _cache_bot_mode = { mode: process.env.BOT_MODE || 'private' };
-        BOT_MODE = _cache_bot_mode?.mode || process.env.BOT_MODE || 'private';
+        if (_cache_bot_mode && !_cache_bot_mode.mode) _cache_bot_mode = { mode: process.env.BOT_MODE || 'public' };
+        BOT_MODE = _cache_bot_mode?.mode || process.env.BOT_MODE || 'public';
 
         // If prefix_config came back empty/invalid, reset to proper default.
         if (_cache_prefix_config && typeof _cache_prefix_config.prefix === 'undefined' && !_cache_prefix_config.isPrefixless) {
@@ -6296,8 +6297,12 @@ async function startBot(loginMode = 'auto', loginData = null) {
                         syncAllLids().catch(() => {});
                     }
                 }, 5000);
-                setInterval(() => {
-                    if (isConnected && typeof syncAllLids === 'function') {
+                // Keep exactly one LID-sync timer across reconnects. Creating a
+                // fresh interval on every connection caused duplicate sync bursts
+                // and memory growth after repeated Stream Errored reconnects.
+                if (lidSyncInterval) clearInterval(lidSyncInterval);
+                lidSyncInterval = setInterval(() => {
+                    if (isConnected && currentSock === sock && typeof syncAllLids === 'function') {
                         syncAllLids().catch(() => {});
                     }
                 }, 30 * 60 * 1000); // every 30 minutes
@@ -6688,6 +6693,7 @@ async function startBot(loginMode = 'auto', loginData = null) {
             
             if (connection === 'close') {
                 isConnected = false;
+                if (lidSyncInterval) { clearInterval(lidSyncInterval); lidSyncInterval = null; }
                 updateWebStatus({ connected: false });
                 if (connectionStableTimer) { clearTimeout(connectionStableTimer); connectionStableTimer = null; }
                 stopHeartbeat();
