@@ -5,7 +5,7 @@ import { getBotName } from '../../lib/botname.js';
 
 const CONFIG_DB_KEY = 'autoview_config';
 const DEFAULT_VIEW_CONFIG = {
-    enabled: true, logs: [], totalViewed: 0, lastViewed: null,
+    enabled: String(process.env.AUTO_VIEW_STATUS ?? 'true').toLowerCase() !== 'false', logs: [], totalViewed: 0, lastViewed: null,
     consecutiveViews: 0, lastSender: null, excludedContacts: [],
     settings: { rateLimitDelay: 1000, markAsSeen: true }
 };
