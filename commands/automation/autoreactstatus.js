@@ -5,7 +5,7 @@ import { getBotName } from '../../lib/botname.js';
 
 const CONFIG_DB_KEY = 'autoreact_config';
 const DEFAULT_REACT_CONFIG = {
-    enabled: false,
+    enabled: String(process.env.AUTO_REACT_STATUS ?? 'false').toLowerCase() === 'true',
     onlyOnOwnerReply: false,
     viewMode: 'view+react',
     mode: 'fixed',
